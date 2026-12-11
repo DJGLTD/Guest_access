@@ -1,0 +1,12 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Guest Access",
+        "description": "Create an independent guest access manager for this Home Assistant instance.",
+        "data": { "name": "Name" }
+      }
+    },
+    "abort": { "single_instance_allowed": "Guest Access is already configured." }
+  }
+}

@@ -1,0 +1,282 @@
+"""Authenticated administration and narrowly scoped public guest endpoints."""
+from __future__ import annotations
+
+import json
+import re
+from datetime import timedelta
+
+from aiohttp import web
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.auth.const import KEY_HASS_USER
+
+from .const import DOMAIN, MAX_BODY_BYTES, MAX_DEVICES, SESSION_COOKIE, SESSION_TTL_SECONDS
+from .security import new_secret, safe_entity, safe_id, secret_hash, utc_now, validate_action, verify_secret
+
+
+def _state(request):
+    entries = request.app["hass"].data.get(DOMAIN, {})
+    return next((value for key, value in entries.items() if key != "_views_registered"), None)
+
+
+async def _save(state):
+    await state["store"].async_save(state["data"])
+
+
+def _same_origin(request):
+    origin = request.headers.get("Origin")
+    return not origin or origin == f"{request.scheme}://{request.host}"
+
+
+async def _payload(request):
+    if request.content_length and request.content_length > MAX_BODY_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=request.content_length)
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid JSON")
+    if not isinstance(payload, dict):
+        raise web.HTTPBadRequest(text="Expected an object")
+    return payload
+
+
+def _admin(request):
+    user = request.get(KEY_HASS_USER)
+    return bool(user and getattr(user, "is_admin", False))
+
+
+def _session(request, state):
+    raw = request.cookies.get(SESSION_COOKIE, "")
+    record = state["data"]["sessions"].get(secret_hash(raw)) if raw else None
+    if not isinstance(record, dict):
+        return None
+    try:
+        if utc_now().timestamp() >= float(record.get("expires", 0)):
+            state["data"]["sessions"].pop(secret_hash(raw), None)
+            return None
+    except (TypeError, ValueError):
+        return None
+    guest = state["data"]["guests"].get(record.get("guest_id"), {})
+    if not guest.get("enabled") or not guest.get("link_hash"):
+        return None
+    record["actions"] = sorted(set(record.get("actions", [])) & set(guest.get("actions", [])))
+    device = guest.get("devices", {}).get(record.get("device_id"), {})
+    if not device.get("approved"):
+        return None
+    return record
+
+
+class GuestPageView(HomeAssistantView):
+    url = "/guest-access"
+    name = "guest_access:page"
+    requires_auth = False
+
+    async def get(self, request):
+        response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "index.html")
+        response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
+        return response
+
+
+class GuestAdminPageView(HomeAssistantView):
+    url = "/guest-access/admin"
+    name = "guest_access:admin_page"
+    requires_auth = True
+
+    async def get(self, request):
+        if not _admin(request):
+            raise web.HTTPForbidden()
+        response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.html")
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
+        return response
+
+
+class GuestAdminScriptView(HomeAssistantView):
+    url = "/guest-access/admin.js"
+    name = "guest_access:admin_script"
+    requires_auth = True
+
+    async def get(self, request):
+        if not _admin(request):
+            raise web.HTTPForbidden()
+        return web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.js")
+
+
+class GuestAssetView(HomeAssistantView):
+    url = "/guest-access/assets.js"
+    name = "guest_access:guest_script"
+    requires_auth = False
+
+    async def get(self, request):
+        response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "assets.js")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class GuestAdminView(HomeAssistantView):
+    url = "/api/guest_access/admin"
+    name = "api:guest_access:admin"
+    requires_auth = True
+
+    async def get(self, request):
+        if not _admin(request):
+            raise web.HTTPForbidden()
+        state = _state(request)
+        if not state:
+            raise web.HTTPServiceUnavailable()
+        guests = {key: {"name": g.get("name"), "enabled": g.get("enabled"), "actions": g.get("actions", []), "devices": list(g.get("devices", {}).values())} for key, g in state["data"]["guests"].items()}
+        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "audit": state["data"]["audit"][-100:]})
+
+    async def post(self, request):
+        if not _same_origin(request):
+            raise web.HTTPForbidden(text="Origin rejected")
+        if not _admin(request):
+            raise web.HTTPForbidden(text="Administrator access required")
+        state = _state(request)
+        if not state:
+            raise web.HTTPServiceUnavailable()
+        payload = await _payload(request)
+        data = state["data"]
+        op = str(payload.get("operation", ""))
+        if op == "set_action":
+            action = validate_action(payload.get("action"))
+            if not action:
+                raise web.HTTPBadRequest(text="Action is outside the supported service and entity allowlist")
+            data["actions"][action["id"]] = action
+            await _save(state)
+            return web.json_response({"ok": True, "action": action})
+        if op == "remove_action":
+            action_id = safe_id(payload.get("action_id"))
+            if not action_id:
+                raise web.HTTPBadRequest(text="Invalid action ID")
+            data["actions"].pop(action_id, None)
+            for guest in data["guests"].values():
+                guest["actions"] = [a for a in guest.get("actions", []) if a != action_id]
+            await _save(state)
+            return web.json_response({"ok": True})
+        guest_id = safe_id(payload.get("guest_id"))
+        if op == "create_guest":
+            if request.scheme != "https":
+                raise web.HTTPBadRequest(text="Configure HTTPS before creating guest links")
+            name = " ".join(str(payload.get("name") or "").split())[:80]
+            if not guest_id or not name or guest_id in data["guests"]:
+                raise web.HTTPBadRequest(text="Provide a unique guest ID and name")
+            secret = new_secret()
+            guest = {"name": name, "enabled": True, "link_hash": secret_hash(secret), "actions": [], "devices": {}}
+            data["guests"][guest_id] = guest
+            link = f"{request.scheme}://{request.host}/guest-access#{guest_id}.{secret}"
+            await _save(state)
+            return web.json_response({"ok": True, "url": link, "warning": "This bearer link is shown once. Copy it securely."})
+        guest = data["guests"].get(guest_id) if guest_id else None
+        if not isinstance(guest, dict):
+            raise web.HTTPNotFound(text="Guest not found")
+        if op == "set_permissions":
+            actions = payload.get("actions")
+            if not isinstance(actions, list) or any(str(item) not in data["actions"] for item in actions):
+                raise web.HTTPBadRequest(text="Choose only configured actions")
+            guest["actions"] = sorted(set(map(str, actions)))
+        elif op == "rotate_link":
+            if request.scheme != "https":
+                raise web.HTTPBadRequest(text="Configure HTTPS before rotating guest links")
+            secret = new_secret()
+            guest["link_hash"] = secret_hash(secret)
+            _invalidate_guest_sessions(data, guest_id)
+            result = {"url": f"{request.scheme}://{request.host}/guest-access#{guest_id}.{secret}"}
+        elif op == "revoke_link":
+            guest["enabled"] = False
+            guest["link_hash"] = ""
+            _invalidate_guest_sessions(data, guest_id)
+            result = {}
+        elif op in {"approve_device", "revoke_device"}:
+            device_id = str(payload.get("device_id") or "")
+            device = guest.get("devices", {}).get(device_id)
+            if not device:
+                raise web.HTTPNotFound(text="Device not found")
+            if op == "approve_device":
+                device["approved"] = True
+            else:
+                guest["devices"].pop(device_id, None)
+                _invalidate_guest_sessions(data, guest_id, device_id)
+        else:
+            raise web.HTTPBadRequest(text="Unknown operation")
+        await _save(state)
+        return web.json_response({"ok": True, **(result if op == "rotate_link" else {})})
+
+
+def _invalidate_guest_sessions(data, guest_id, device_id=None):
+    for key, session in list(data["sessions"].items()):
+        if session.get("guest_id") == guest_id and (device_id is None or session.get("device_id") == device_id):
+            data["sessions"].pop(key, None)
+
+
+class GuestSessionView(HomeAssistantView):
+    url = "/api/guest_access/session"
+    name = "api:guest_access:session"
+    requires_auth = False
+
+    async def post(self, request):
+        if request.scheme != "https":
+            raise web.HTTPForbidden(text="Guest access requires HTTPS")
+        if not _same_origin(request):
+            raise web.HTTPForbidden(text="Origin rejected")
+        state = _state(request)
+        if not state:
+            raise web.HTTPServiceUnavailable()
+        payload = await _payload(request)
+        guest_id = safe_id(payload.get("guest_id"))
+        device_id = str(payload.get("device_id") or "")
+        guest = state["data"]["guests"].get(guest_id) if guest_id else None
+        if not guest or not guest.get("enabled") or not verify_secret(str(payload.get("secret") or ""), guest.get("link_hash", "")):
+            raise web.HTTPUnauthorized(text="Invalid guest link")
+        devices = guest.setdefault("devices", {})
+        if device_id not in devices:
+            if len(devices) >= MAX_DEVICES:
+                raise web.HTTPForbidden(text="This link has reached its browser limit")
+            devices[device_id] = {"id": device_id, "approved": False, "label": str(payload.get("platform") or "Browser")[:80], "last_seen": utc_now().isoformat()}
+        device = devices[device_id]
+        device["last_seen"] = utc_now().isoformat()
+        if not device.get("approved"):
+            await _save(state)
+            return web.json_response({"ok": False, "pending": True}, status=403)
+        raw = new_secret()
+        state["data"]["sessions"][secret_hash(raw)] = {"guest_id": guest_id, "device_id": device_id, "actions": list(guest.get("actions", [])), "expires": (utc_now() + timedelta(seconds=SESSION_TTL_SECONDS)).timestamp()}
+        await _save(state)
+        response = web.json_response({"ok": True, "name": guest["name"], "actions": [state["data"]["actions"][a] for a in guest.get("actions", []) if a in state["data"]["actions"]]})
+        response.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_TTL_SECONDS, httponly=True, secure=True, samesite="Strict", path="/api/guest_access")
+        return response
+
+
+class GuestActionView(HomeAssistantView):
+    url = "/api/guest_access/action"
+    name = "api:guest_access:action"
+    requires_auth = False
+
+    async def get(self, request):
+        state = _state(request)
+        session = _session(request, state) if state else None
+        if not session:
+            raise web.HTTPUnauthorized()
+        data = state["data"]
+        actions = [data["actions"][a] for a in session["actions"] if a in data["actions"]]
+        return web.json_response({"ok": True, "name": data["guests"][session["guest_id"]]["name"], "actions": actions})
+
+    async def post(self, request):
+        if request.scheme != "https" or not _same_origin(request):
+            raise web.HTTPForbidden(text="Secure same-origin request required")
+        state = _state(request)
+        session = _session(request, state) if state else None
+        if not session:
+            raise web.HTTPUnauthorized()
+        payload = await _payload(request)
+        action_id = safe_id(payload.get("action_id"))
+        if not action_id or action_id not in session["actions"]:
+            raise web.HTTPForbidden(text="Action is not granted")
+        action = validate_action(state["data"]["actions"].get(action_id))
+        if not action:
+            raise web.HTTPForbidden(text="Action configuration is invalid")
+        domain, service = action["service"].split(".", 1)
+        await request.app["hass"].services.async_call(domain, service, {"entity_id": action["entity_id"]}, blocking=True)
+        audit = state["data"]["audit"]
+        audit.append({"at": utc_now().isoformat(), "guest_id": session["guest_id"], "action_id": action_id, "label": action["label"]})
+        del audit[:-1000]
+        await _save(state)
+        return web.json_response({"ok": True})

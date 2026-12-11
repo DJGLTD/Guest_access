@@ -1,0 +1,10 @@
+{
+  "domain": "guest_access",
+  "name": "Guest Access",
+  "version": "1.0.0",
+  "codeowners": ["@DJGLTD"],
+  "config_flow": true,
+  "documentation": "https://github.com/DJGLTD/Guest_access",
+  "iot_class": "local_push",
+  "requirements": []
+}
