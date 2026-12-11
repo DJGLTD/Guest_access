@@ -1,7 +1,7 @@
 {
   "domain": "guest_access",
   "name": "Guest Access",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "codeowners": [
     "@DJGLTD"
   ],
