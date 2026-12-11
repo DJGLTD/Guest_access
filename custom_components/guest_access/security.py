@@ -39,6 +39,9 @@ def validate_action(value: object) -> dict | None:
     name, service, entity = safe_id(value.get("id")), str(value.get("service") or "").strip().lower(), safe_entity(value.get("entity_id"))
     if not name or service not in ALLOWED_SERVICES or not entity or entity.split(".", 1)[0] != service.split(".", 1)[0]:
         return None
+    # A light grant represents control of the selected light in both directions.
+    if service in {"light.turn_on", "light.turn_off"}:
+        service = "light.control"
     label = " ".join(str(value.get("label") or name).split())[:64]
     if not label:
         return None
