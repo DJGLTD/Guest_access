@@ -4,14 +4,18 @@
   const $=id=>document.getElementById(id);
   let snapshot={entities:[],actions:{},guests:{},audit:[]};
   let selected=null;
-  let accessToken='';
+  let loading=false;
+  let entityError='';
+  const pendingRequests=new Map();
 
   async function api(body){
-    const headers={Authorization:`Bearer ${accessToken}`};
-    if(body)headers['Content-Type']='application/json';
-    const response=await fetch(endpoint,{method:body?'POST':'GET',credentials:'same-origin',headers,body:body?JSON.stringify(body):undefined});
-    if(!response.ok){const message=await response.text();throw Error(message||`Request failed (${response.status})`)}
-    return response.json();
+    if(window.parent===window)throw Error('Open Guest Access from the Home Assistant sidebar to manage guests.');
+    const requestId=[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,'0')).join('');
+    return new Promise((resolve,reject)=>{
+      const timeout=window.setTimeout(()=>{pendingRequests.delete(requestId);reject(Error('Home Assistant did not respond. Check the connection and try again.'))},20000);
+      pendingRequests.set(requestId,{resolve,reject,timeout});
+      window.parent.postMessage({type:'guest_access_api_request',request_id:requestId,endpoint,method:body?'POST':'GET',...(body?{body}:{})},window.location.origin);
+    });
   }
 
   function renderEntityList(){
@@ -20,7 +24,7 @@
     const domain=service?service.split('.',1)[0]:'';
     const entities=snapshot.entities.filter(item=>(!domain||item.domain===domain)&&(!query||`${item.name} ${item.entity_id} ${item.area}`.toLocaleLowerCase().includes(query)));
     const host=$('entityList');host.replaceChildren();
-    if(!entities.length){const empty=document.createElement('div');empty.className='entity-empty';empty.textContent=!service?'Choose an action in Step 1 to show matching entities.':snapshot.entities.length?'No matching entities were found.':'No supported Home Assistant entities were found.';host.append(empty);return}
+    if(!entities.length){const empty=document.createElement('div');empty.className='entity-empty';empty.textContent=loading?'Loading Home Assistant entities…':entityError?`Could not load entities: ${entityError}`:!service?'Choose an action in Step 1 to show matching entities.':snapshot.entities.length?`No ${domain} entities match this search. Clear the search or check that the entity supports this action.`:'No supported Home Assistant entities were returned. Check the dashboard connection and refresh.';host.append(empty);return}
     for(const entity of entities){
       const button=document.createElement('button');button.type='button';button.className='entity-option';button.setAttribute('role','option');button.setAttribute('aria-selected',String(selected?.entity_id===entity.entity_id));
       const name=document.createElement('span');name.className='entity-name';name.textContent=entity.name;
@@ -34,7 +38,7 @@
     selected=entity;
     $('actionEntity').value=entity.entity_id;
     const service=$('actionService').value;
-    const actionName=({'script.turn_on':'Run','automation.trigger':'Trigger','button.press':'Press','switch.turn_on':'Turn on','switch.turn_off':'Turn off','light.turn_on':'Turn on','light.turn_off':'Turn off','cover.open_cover':'Open','cover.close_cover':'Close'})[service]||'Use';
+    const actionName=({'script.turn_on':'Run','automation.trigger':'Trigger','button.press':'Press','switch.turn_on':'Turn on','switch.turn_off':'Turn off','light.control':'Control','light.turn_on':'Control','light.turn_off':'Control','cover.open_cover':'Open','cover.close_cover':'Close'})[service]||'Use';
     $('actionLabel').value=`${actionName} ${entity.name}`.slice(0,64);
     $('selectedEntity').textContent=`Selected: ${entity.name} · ${entity.entity_id}`;$('selectedEntity').hidden=false;
     renderEntityList();
@@ -88,18 +92,22 @@
 
   async function refresh(){
     $('refresh').disabled=true;
-    try{snapshot=await api();render();$('refresh').setAttribute('aria-label','Dashboard refreshed')}
-    catch(error){showError(error)}finally{$('refresh').disabled=false}
+    loading=true;entityError='';renderEntityList();
+    try{snapshot=await api();loading=false;render();$('refresh').setAttribute('aria-label','Dashboard refreshed')}
+    catch(error){loading=false;entityError=error.message;renderEntityList();showError(error)}finally{$('refresh').disabled=false}
   }
 
   function showError(error){const status=$('actionStatus');status.textContent=error.message;status.classList.add('error');window.setTimeout(()=>{status.textContent='';status.classList.remove('error')},7000)}
 
   window.addEventListener('message',event=>{
     if(event.origin!==window.location.origin||event.source!==window.parent)return;
-    if(event.data?.type!=='guest_access_authorization'||typeof event.data.access_token!=='string')return;
-    if(event.data.access_token===accessToken)return;
-    accessToken=event.data.access_token;
-    void refresh();
+    const message=event.data;
+    if(message?.type!=='guest_access_api_response'||typeof message.request_id!=='string')return;
+    const pending=pendingRequests.get(message.request_id);
+    if(!pending)return;
+    pendingRequests.delete(message.request_id);window.clearTimeout(pending.timeout);
+    if(message.status<200||message.status>=300){pending.reject(Error(message.body||`Request failed (${message.status||'no response'})`));return}
+    try{pending.resolve(JSON.parse(message.body))}catch{pending.reject(Error('Home Assistant returned an invalid response.'))}
   });
   if(window.parent===window){$('guests').textContent='Open Guest Access from the Home Assistant sidebar to manage guests.'}
   else $('guests').textContent='Connecting to Home Assistant…';
@@ -119,4 +127,5 @@
     catch(error){$('newLink').textContent=error.message;$('newLink').classList.add('error')}
     finally{button.disabled=false}
   });
+  if(window.parent!==window)void refresh();
 })();

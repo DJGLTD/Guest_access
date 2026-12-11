@@ -265,7 +265,8 @@ class GuestSessionView(HomeAssistantView):
         raw = new_secret()
         state["data"]["sessions"][secret_hash(raw)] = {"guest_id": guest_id, "device_id": device_id, "actions": list(guest.get("actions", [])), "expires": (utc_now() + timedelta(seconds=SESSION_TTL_SECONDS)).timestamp()}
         await _save(state)
-        response = web.json_response({"ok": True, "name": guest["name"], "actions": [state["data"]["actions"][a] for a in guest.get("actions", []) if a in state["data"]["actions"]]})
+        actions = [validate_action(state["data"]["actions"].get(a)) for a in guest.get("actions", [])]
+        response = web.json_response({"ok": True, "name": guest["name"], "actions": [action for action in actions if action]})
         response.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_TTL_SECONDS, httponly=True, secure=True, samesite="Strict", path="/api/guest_access")
         return response
 
@@ -281,7 +282,8 @@ class GuestActionView(HomeAssistantView):
         if not session:
             raise web.HTTPUnauthorized()
         data = state["data"]
-        actions = [data["actions"][a] for a in session["actions"] if a in data["actions"]]
+        actions = [validate_action(data["actions"].get(a)) for a in session["actions"]]
+        actions = [action for action in actions if action]
         return web.json_response({"ok": True, "name": data["guests"][session["guest_id"]]["name"], "actions": actions})
 
     async def post(self, request):
@@ -298,10 +300,19 @@ class GuestActionView(HomeAssistantView):
         action = validate_action(state["data"]["actions"].get(action_id))
         if not action:
             raise web.HTTPForbidden(text="Action configuration is invalid")
-        domain, service = action["service"].split(".", 1)
+        command = payload.get("command")
+        if action["service"] == "light.control":
+            if command not in {"turn_on", "turn_off"}:
+                raise web.HTTPBadRequest(text="Choose turn_on or turn_off")
+            domain, service = "light", command
+        else:
+            if command is not None:
+                raise web.HTTPBadRequest(text="Commands are only supported for light controls")
+            domain, service = action["service"].split(".", 1)
         await request.app["hass"].services.async_call(domain, service, {"entity_id": action["entity_id"]}, blocking=True)
         audit = state["data"]["audit"]
-        audit.append({"at": utc_now().isoformat(), "guest_id": session["guest_id"], "action_id": action_id, "label": action["label"]})
+        label = f"{action['label']} ({command.replace('_', ' ')})" if command else action["label"]
+        audit.append({"at": utc_now().isoformat(), "guest_id": session["guest_id"], "action_id": action_id, "label": label})
         del audit[:-1000]
         await _save(state)
         return web.json_response({"ok": True})
