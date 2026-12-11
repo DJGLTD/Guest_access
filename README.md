@@ -14,7 +14,7 @@ An independent Home Assistant custom integration for issuing restricted guest li
 - Keep a bounded audit history of guest actions.
 - Apply a narrow action/service/entity allowlist, same-origin checks, a restrictive Content Security Policy, and request-size limits.
 
-The initial release focuses on independent guest identity, scoped Home Assistant actions, and the core link/session security model. Schedules, geofencing, location reporting, gate-safety interlocks, and external hardware adapters are not included in this first version.
+The integration provides an administrator dashboard at `/guest-access/admin`. It lists supported Home Assistant entities, lets an administrator configure controls from those entities, and grants each control to selected guests. The initial release focuses on independent guest identity, scoped Home Assistant actions, and the core link/session security model. Schedules, geofencing, location reporting, gate-safety interlocks, and external hardware adapters are not included in this first version.
 
 ## Install
 
@@ -25,7 +25,7 @@ Set up HTTPS through Home Assistant Cloud or a trusted reverse proxy before crea
 ## Configure
 
 1. Open `/guest-access/admin` as a Home Assistant administrator.
-2. Configure an action with a unique ID, display label, allowed service, and exact entity ID.
+2. In the admin dashboard, find a Home Assistant switch, light, cover, script, or automation, select it, choose the action, and add a button label.
 3. Create a guest and copy the link shown once. Treat it as a password and send it privately.
 4. Grant that guest one or more configured actions.
 5. Ask the guest to open the link. Their browser stays pending until you approve it in the administrator page.

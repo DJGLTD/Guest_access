@@ -8,6 +8,7 @@ from datetime import timedelta
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.auth.const import KEY_HASS_USER
+from homeassistant.helpers import area_registry, device_registry, entity_registry
 
 from .const import DOMAIN, MAX_BODY_BYTES, MAX_DEVICES, SESSION_COOKIE, SESSION_TTL_SECONDS
 from .security import new_secret, safe_entity, safe_id, secret_hash, utc_now, validate_action, verify_secret
@@ -123,8 +124,32 @@ class GuestAdminView(HomeAssistantView):
         state = _state(request)
         if not state:
             raise web.HTTPServiceUnavailable()
+        hass = request.app["hass"]
+        entity_reg = entity_registry.async_get(hass)
+        area_reg = area_registry.async_get(hass)
+        device_reg = device_registry.async_get(hass)
+        entities = []
+        allowed_domains = {"switch", "light", "cover", "script", "automation"}
+        for item in hass.states.async_all():
+            domain = item.entity_id.split(".", 1)[0]
+            if domain not in allowed_domains:
+                continue
+            registered = entity_reg.async_get(item.entity_id)
+            area_id = registered.area_id if registered else None
+            if not area_id and registered and registered.device_id:
+                device = device_reg.async_get(registered.device_id)
+                area_id = device.area_id if device else None
+            area = area_reg.async_get_area(area_id) if area_id else None
+            entities.append({
+                "entity_id": item.entity_id,
+                "name": str(item.attributes.get("friendly_name") or item.entity_id),
+                "domain": domain,
+                "state": item.state,
+                "area": area.name if area else "",
+            })
+        entities.sort(key=lambda item: (item["area"].casefold(), item["name"].casefold(), item["entity_id"]))
         guests = {key: {"name": g.get("name"), "enabled": g.get("enabled"), "actions": g.get("actions", []), "devices": list(g.get("devices", {}).values())} for key, g in state["data"]["guests"].items()}
-        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "audit": state["data"]["audit"][-100:]})
+        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "entities": entities, "audit": state["data"]["audit"][-100:]})
 
     async def post(self, request):
         if not _same_origin(request):
@@ -178,6 +203,7 @@ class GuestAdminView(HomeAssistantView):
             if request.scheme != "https":
                 raise web.HTTPBadRequest(text="Configure HTTPS before rotating guest links")
             secret = new_secret()
+            guest["enabled"] = True
             guest["link_hash"] = secret_hash(secret)
             _invalidate_guest_sessions(data, guest_id)
             result = {"url": f"{request.scheme}://{request.host}/guest-access#{guest_id}.{secret}"}
