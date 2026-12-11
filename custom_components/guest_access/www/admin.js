@@ -40,7 +40,7 @@
     selected=entity;
     $('actionEntity').value=entity.entity_id;
     const service=$('actionService').value;
-    const actionName=({'script.turn_on':'Run','automation.trigger':'Trigger','button.press':'Press','switch.turn_on':'Turn on','switch.turn_off':'Turn off','light.control':'Control','light.turn_on':'Control','light.turn_off':'Control','cover.open_cover':'Open','cover.close_cover':'Close'})[service]||'Use';
+    const actionName=({'script.turn_on':'Run','automation.trigger':'Trigger','button.press':'Press','switch.control':'Control','switch.turn_on':'Control','switch.turn_off':'Control','light.control':'Control','light.turn_on':'Control','light.turn_off':'Control','cover.open_cover':'Open','cover.close_cover':'Close'})[service]||'Use';
     $('actionLabel').value=`${actionName} ${entity.name}`.slice(0,64);
     $('selectedEntity').textContent=`Selected: ${entity.name} · ${entity.entity_id}`;$('selectedEntity').hidden=false;
     renderEntityList();
@@ -174,7 +174,7 @@
   $('cancelAddPage').addEventListener('click',()=>{$('newPage').reset();$('newPage').hidden=true;$('startAddPage').focus()});
   $('newPage').addEventListener('submit',async event=>{
     event.preventDefault();const button=event.currentTarget.querySelector('button[type="submit"]');button.disabled=true;
-    try{await api({operation:'add_page',name:$('pageName').value});event.currentTarget.reset();event.currentTarget.hidden=true;$('pageStatus').textContent='Page added. Choose which controls should appear on it.';$('pageStatus').classList.remove('error');await refresh()}
+    try{const result=await api({operation:'add_page',name:$('pageName').value});snapshot.pages.push(result.page);event.currentTarget.reset();event.currentTarget.hidden=true;$('pageStatus').textContent='Page added. Choose which controls should appear on it.';$('pageStatus').classList.remove('error');render()}
     catch(error){$('pageStatus').textContent=error.message;$('pageStatus').classList.add('error')}
     finally{button.disabled=false}
   });
@@ -206,7 +206,7 @@
   });
   $('newGuest').addEventListener('submit',async event=>{
     event.preventDefault();const form=event.currentTarget;const fields=new FormData(form);const button=form.querySelector('button[type="submit"]');button.disabled=true;
-    try{const rawName=String(fields.get('name')||'').trim();const slug=rawName.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32)||'guest';const suffix=[...crypto.getRandomValues(new Uint8Array(4))].map(value=>value.toString(16).padStart(2,'0')).join('');const result=await api({operation:'create_guest',guest_id:`${slug}-${suffix}`,name:rawName});$('newLink').textContent=`${rawName} · copy this link now; it will not be shown again:\n${result.url}`;$('newLink').classList.remove('error');form.reset();await refresh()}
+    try{const rawName=String(fields.get('name')||'').trim();const slug=rawName.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32)||'guest';const suffix=[...crypto.getRandomValues(new Uint8Array(4))].map(value=>value.toString(16).padStart(2,'0')).join('');const result=await api({operation:'create_guest',guest_id:`${slug}-${suffix}`,name:rawName});$('newLink').textContent=`${rawName} · copy this link now; it will not be shown again:\n${result.url}`;$('newLink').classList.remove('error');form.reset();snapshot.guests[result.guest_id]={name:rawName,enabled:true,actions:[],devices:[]};renderGuests();$('guestCount').textContent=Object.keys(snapshot.guests).length.toLocaleString()}
     catch(error){$('newLink').textContent=error.message;$('newLink').classList.add('error')}
     finally{button.disabled=false}
   });

@@ -7,6 +7,7 @@ An independent Home Assistant custom integration for issuing restricted guest li
 - Create named guest accounts and one-time bearer links.
 - Configure actions from a fixed Home Assistant service allowlist, bound to one explicit entity each.
 - Organise guest controls across named pages, starting with a default **Page 1**; guests only see controls they have permission to use.
+- Grant switch access as one on/off control, matching light access.
 - Add controls through a guided flow: choose a Home Assistant action, select a matching script, automation, button, switch, light, or cover, name the guest button, and save.
 - Grant actions per guest; changing grants takes effect on the next request.
 - Require HTTPS for guest sessions and link creation. Link secrets are placed in the URL fragment, exchanged once, then removed from browser history.
@@ -39,7 +40,7 @@ The integration starts at `0.0.1`. Releases are generated from merged pull reque
 4. Grant that guest one or more configured actions.
 5. Ask the guest to open the link. Their browser stays pending until you approve it in the administrator page.
 
-Only these services are accepted: `button.press`, `switch.turn_on/off`, `light.turn_on/off`, `cover.open_cover/close_cover`, `script.turn_on`, and `automation.trigger`. Each action targets one configured entity; a guest cannot submit an entity or service name.
+Only these services are accepted: `button.press`, `switch.turn_on/off`, `light.turn_on/off`, `cover.open_cover/close_cover`, `script.turn_on`, and `automation.trigger`. Switch and light grants each provide both on and off controls. Each action targets one configured entity; a guest cannot submit an entity or service name.
 
 ## Data and limitations
 

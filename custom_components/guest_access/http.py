@@ -316,7 +316,7 @@ class GuestAdminView(HomeAssistantView):
             data["guests"][guest_id] = guest
             link = f"{request.scheme}://{request.host}/guest-access#{guest_id}.{secret}"
             await _save(state)
-            return web.json_response({"ok": True, "url": link, "warning": "This bearer link is shown once. Copy it securely."})
+            return web.json_response({"ok": True, "guest_id": guest_id, "url": link, "warning": "This bearer link is shown once. Copy it securely."})
         guest = data["guests"].get(guest_id) if guest_id else None
         if not isinstance(guest, dict):
             raise web.HTTPNotFound(text="Guest not found")
@@ -428,13 +428,13 @@ class GuestActionView(HomeAssistantView):
         if not action:
             raise web.HTTPForbidden(text="Action configuration is invalid")
         command = payload.get("command")
-        if action["service"] == "light.control":
+        if action["service"] in {"light.control", "switch.control"}:
             if command not in {"turn_on", "turn_off"}:
                 raise web.HTTPBadRequest(text="Choose turn_on or turn_off")
-            domain, service = "light", command
+            domain, service = action["entity_id"].split(".", 1)[0], command
         else:
             if command is not None:
-                raise web.HTTPBadRequest(text="Commands are only supported for light controls")
+                raise web.HTTPBadRequest(text="Commands are only supported for on/off controls")
             domain, service = action["service"].split(".", 1)
         await request.app["hass"].services.async_call(domain, service, {"entity_id": action["entity_id"]}, blocking=True)
         audit = state["data"]["audit"]

@@ -60,7 +60,7 @@
       controls.append(empty);
     }
     for (const action of actions) {
-      if (action.service === 'light.control') {
+      if (action.service === 'light.control' || action.service === 'switch.control') {
         addActionButton(action, `Turn on · ${action.label}`, 'turn_on');
         addActionButton(action, `Turn off · ${action.label}`, 'turn_off');
       } else {
