@@ -6,6 +6,7 @@ An independent Home Assistant custom integration for issuing restricted guest li
 
 - Create named guest accounts and one-time bearer links.
 - Configure actions from a fixed Home Assistant service allowlist, bound to one explicit entity each.
+- Organise guest controls across named pages, starting with a default **Page 1**; guests only see controls they have permission to use.
 - Add controls through a guided flow: choose a Home Assistant action, select a matching script, automation, button, switch, light, or cover, name the guest button, and save.
 - Grant actions per guest; changing grants takes effect on the next request.
 - Require HTTPS for guest sessions and link creation. Link secrets are placed in the URL fragment, exchanged once, then removed from browser history.
