@@ -11,16 +11,13 @@
     return response.json();
   }
 
-  function serviceChoices(domain){
-    return ({switch:['switch.turn_on','switch.turn_off'],light:['light.turn_on','light.turn_off'],cover:['cover.open_cover','cover.close_cover'],script:['script.turn_on'],automation:['automation.trigger']})[domain]||[];
-  }
-
   function renderEntityList(){
     const query=$('entitySearch').value.trim().toLocaleLowerCase();
-    const domain=$('domainFilter').value;
+    const service=$('actionService').value;
+    const domain=service?service.split('.',1)[0]:'';
     const entities=snapshot.entities.filter(item=>(!domain||item.domain===domain)&&(!query||`${item.name} ${item.entity_id} ${item.area}`.toLocaleLowerCase().includes(query)));
     const host=$('entityList');host.replaceChildren();
-    if(!entities.length){const empty=document.createElement('div');empty.className='entity-empty';empty.textContent=snapshot.entities.length?'No entities match this search.':'No supported Home Assistant entities were found.';host.append(empty);return}
+    if(!entities.length){const empty=document.createElement('div');empty.className='entity-empty';empty.textContent=!service?'Choose an action in Step 1 to show matching entities.':snapshot.entities.length?'No matching entities were found.':'No supported Home Assistant entities were found.';host.append(empty);return}
     for(const entity of entities){
       const button=document.createElement('button');button.type='button';button.className='entity-option';button.setAttribute('role','option');button.setAttribute('aria-selected',String(selected?.entity_id===entity.entity_id));
       const name=document.createElement('span');name.className='entity-name';name.textContent=entity.name;
@@ -33,11 +30,9 @@
   function selectEntity(entity){
     selected=entity;
     $('actionEntity').value=entity.entity_id;
-    const label=$('actionLabel');if(!label.value||selected.previousEntity!==entity.entity_id)label.value=entity.name;
-    const select=$('actionService');select.replaceChildren();
-    for(const service of serviceChoices(entity.domain)){const option=document.createElement('option');option.value=service;option.textContent=service;select.append(option)}
-    select.disabled=!select.options.length;
-    if(!select.options.length){const option=document.createElement('option');option.textContent='No supported action';select.append(option)}
+    const service=$('actionService').value;
+    const actionName=({'script.turn_on':'Run','automation.trigger':'Trigger','button.press':'Press','switch.turn_on':'Turn on','switch.turn_off':'Turn off','light.turn_on':'Turn on','light.turn_off':'Turn off','cover.open_cover':'Open','cover.close_cover':'Close'})[service]||'Use';
+    $('actionLabel').value=`${actionName} ${entity.name}`.slice(0,64);
     $('selectedEntity').textContent=`Selected: ${entity.name} · ${entity.entity_id}`;$('selectedEntity').hidden=false;
     renderEntityList();
   }
@@ -96,16 +91,19 @@
 
   function showError(error){const status=$('actionStatus');status.textContent=error.message;status.classList.add('error');window.setTimeout(()=>{status.textContent='';status.classList.remove('error')},7000)}
 
-  $('entitySearch').addEventListener('input',renderEntityList);$('domainFilter').addEventListener('change',renderEntityList);$('refresh').addEventListener('click',refresh);
+  $('entitySearch').addEventListener('input',renderEntityList);$('refresh').addEventListener('click',refresh);
+  $('actionService').addEventListener('change',()=>{selected=null;$('actionEntity').value='';$('actionLabel').value='';$('selectedEntity').hidden=true;renderEntityList()});
+  $('startAddControl').addEventListener('click',()=>{$('controlWizard').hidden=false;$('startAddControl').setAttribute('aria-expanded','true');$('controlWizard').scrollIntoView({behavior:'smooth',block:'start'});$('actionService').focus()});
+  $('cancelAddControl').addEventListener('click',()=>{$('controlWizard').hidden=true;$('startAddControl').setAttribute('aria-expanded','false');$('newAction').reset();$('actionService').value='';selected=null;$('actionEntity').value='';$('selectedEntity').hidden=true;renderEntityList();$('startAddControl').focus()});
   $('newAction').addEventListener('submit',async event=>{
-    event.preventDefault();if(!selected)return;
+    event.preventDefault();if(!selected||!$('actionService').value)return;
     const button=event.currentTarget.querySelector('button[type="submit"]');button.disabled=true;
-    try{const service=$('actionService').value;const slug=selected.entity_id.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,22);const actionId=`entity_${slug}_${service.replace('.','_')}`.slice(0,48);await api({operation:'set_action',action:{id:actionId,label:$('actionLabel').value,service,entity_id:selected.entity_id}});$('actionStatus').textContent='Control added. Choose which guests can use it.';$('actionStatus').classList.remove('error');await refresh()}
+    try{const service=$('actionService').value;const slug=selected.entity_id.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,22);const actionId=`entity_${slug}_${service.replace('.','_')}`.slice(0,48);await api({operation:'set_action',action:{id:actionId,label:$('actionLabel').value,service,entity_id:selected.entity_id}});$('actionStatus').textContent='Control saved. Choose which guests can use it below.';$('actionStatus').classList.remove('error');await refresh()}
     catch(error){showError(error)}finally{button.disabled=false}
   });
   $('newGuest').addEventListener('submit',async event=>{
     event.preventDefault();const form=event.currentTarget;const fields=new FormData(form);const button=form.querySelector('button[type="submit"]');button.disabled=true;
-    try{const result=await api({operation:'create_guest',guest_id:fields.get('id'),name:fields.get('name')});$('newLink').textContent=`Copy this link now; it will not be shown again:\n${result.url}`;$('newLink').classList.remove('error');form.reset();await refresh()}
+    try{const rawName=String(fields.get('name')||'').trim();const slug=rawName.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,32)||'guest';const suffix=[...crypto.getRandomValues(new Uint8Array(4))].map(value=>value.toString(16).padStart(2,'0')).join('');const result=await api({operation:'create_guest',guest_id:`${slug}-${suffix}`,name:rawName});$('newLink').textContent=`${rawName} · copy this link now; it will not be shown again:\n${result.url}`;$('newLink').classList.remove('error');form.reset();await refresh()}
     catch(error){$('newLink').textContent=error.message;$('newLink').classList.add('error')}
     finally{button.disabled=false}
   });

@@ -85,7 +85,7 @@ class GuestAdminPageView(HomeAssistantView):
         if not _admin(request):
             raise web.HTTPForbidden()
         response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.html")
-        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"})
         return response
 
 
@@ -128,7 +128,7 @@ class GuestAdminView(HomeAssistantView):
         area_reg = area_registry.async_get(hass)
         device_reg = device_registry.async_get(hass)
         entities = []
-        allowed_domains = {"switch", "light", "cover", "script", "automation"}
+        allowed_domains = {"switch", "light", "cover", "script", "automation", "button"}
         for item in hass.states.async_all():
             domain = item.entity_id.split(".", 1)[0]
             if domain not in allowed_domains:

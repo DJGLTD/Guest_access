@@ -6,15 +6,16 @@ An independent Home Assistant custom integration for issuing restricted guest li
 
 - Create named guest accounts and one-time bearer links.
 - Configure actions from a fixed Home Assistant service allowlist, bound to one explicit entity each.
+- Add controls through a guided flow: choose a Home Assistant action, select a matching script, automation, button, switch, light, or cover, name the guest button, and save.
 - Grant actions per guest; changing grants takes effect on the next request.
 - Require HTTPS for guest sessions and link creation. Link secrets are placed in the URL fragment, exchanged once, then removed from browser history.
-- Store only SHA-256 hashes of guest-link and session secrets. Guest sessions use 30-minute, `HttpOnly`, `Secure`, `SameSite=Strict` cookies.
+- Generate 64-character URL-safe random link and session secrets. Store only SHA-256 hashes of those secrets. Guest sessions use 30-minute, `HttpOnly`, `Secure`, `SameSite=Strict` cookies.
 - Require administrator approval for each browser, cap each link at three registered browsers, and allow browser removal.
 - Rotate or revoke links and immediately invalidate their sessions.
 - Keep a bounded audit history of guest actions.
 - Apply a narrow action/service/entity allowlist, same-origin checks, a restrictive Content Security Policy, and request-size limits.
 
-The integration provides an administrator dashboard at `/guest-access/admin`. It lists supported Home Assistant entities, lets an administrator configure controls from those entities, and grants each control to selected guests. The initial release focuses on independent guest identity, scoped Home Assistant actions, and the core link/session security model. Schedules, geofencing, location reporting, gate-safety interlocks, and external hardware adapters are not included in this first version.
+The integration automatically adds a **Guest Access** item to the Home Assistant sidebar after setup. The administrator dashboard is also available at `/guest-access/admin`. It lists supported Home Assistant entities, lets an administrator configure controls from those entities, and grants each control to selected guests. The initial release focuses on independent guest identity, scoped Home Assistant actions, and the core link/session security model. Schedules, geofencing, location reporting, gate-safety interlocks, and external hardware adapters are not included in this first version.
 
 ## Install
 
@@ -34,7 +35,7 @@ The integration starts at `0.0.1`. Releases are generated from merged pull reque
 4. Grant that guest one or more configured actions.
 5. Ask the guest to open the link. Their browser stays pending until you approve it in the administrator page.
 
-Only these services are accepted: `switch.turn_on/off`, `light.turn_on/off`, `cover.open_cover/close_cover`, `script.turn_on`, and `automation.trigger`. Each action targets one configured entity; a guest cannot submit an entity or service name.
+Only these services are accepted: `button.press`, `switch.turn_on/off`, `light.turn_on/off`, `cover.open_cover/close_cover`, `script.turn_on`, and `automation.trigger`. Each action targets one configured entity; a guest cannot submit an entity or service name.
 
 ## Data and limitations
 

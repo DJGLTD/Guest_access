@@ -11,7 +11,8 @@ from .const import ALLOWED_SERVICES
 
 
 def new_secret() -> str:
-    return secrets.token_urlsafe(32)
+    # 48 random bytes yield a 64-character URL-safe credential (384 bits).
+    return secrets.token_urlsafe(48)
 
 
 def secret_hash(value: str) -> str:
