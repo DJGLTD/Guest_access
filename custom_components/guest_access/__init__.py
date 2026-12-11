@@ -31,6 +31,26 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     data.setdefault("actions", {})
     data.setdefault("sessions", {})
     data.setdefault("audit", [])
+    pages = data.get("pages")
+    if not isinstance(pages, list) or not pages:
+        pages = [{"id": "page_1", "name": "Page 1"}]
+        data["pages"] = pages
+    valid_page_ids = {page.get("id") for page in pages if isinstance(page, dict) and page.get("id") and page.get("name")}
+    if not valid_page_ids:
+        pages[:] = [{"id": "page_1", "name": "Page 1"}]
+        valid_page_ids = {"page_1"}
+    default_page_id = next(page["id"] for page in pages if isinstance(page, dict) and page.get("id") in valid_page_ids)
+    action_pages = data.setdefault("action_pages", {})
+    if not isinstance(action_pages, dict):
+        action_pages = {}
+        data["action_pages"] = action_pages
+    for action_id in data["actions"]:
+        assigned = action_pages.get(action_id)
+        if not isinstance(assigned, list):
+            action_pages[action_id] = [default_page_id]
+            continue
+        assigned = [page_id for page_id in assigned if page_id in valid_page_ids]
+        action_pages[action_id] = assigned or [default_page_id]
     hass.data[DOMAIN][entry.entry_id] = {"store": store, "data": data}
     if not hass.data[DOMAIN].get("_views_registered"):
         for view in (

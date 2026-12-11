@@ -2,7 +2,7 @@
   'use strict';
   const endpoint='/api/guest_access/admin';
   const $=id=>document.getElementById(id);
-  let snapshot={entities:[],actions:{},guests:{},audit:[],update:{}};
+  let snapshot={entities:[],actions:{},guests:{},audit:[],update:{},pages:[{id:'page_1',name:'Page 1'}],action_pages:{}};
   let selected=null;
   let loading=false;
   let entityError='';
@@ -46,6 +46,44 @@
     renderEntityList();
   }
 
+  function renderActionPageOptions(){
+    const host=$('actionPageOptions');host.replaceChildren();
+    const legend=document.createElement('legend');legend.textContent='Show this button on';host.append(legend);
+    for(const [index,page]of snapshot.pages.entries()){
+      const label=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.name='page_ids';input.value=page.id;input.checked=index===0;
+      label.append(input,document.createTextNode(page.name));host.append(label);
+    }
+  }
+
+  function renderPages(){
+    const host=$('pagesList');host.replaceChildren();
+    if(!snapshot.pages.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='At least one page is required.';host.append(empty);return}
+    const actions=Object.entries(snapshot.actions);
+    for(const page of snapshot.pages){
+      const card=document.createElement('section');card.className='page-card';
+      const heading=document.createElement('div');heading.className='page-heading';
+      const name=document.createElement('input');name.className='input';name.value=page.name;name.maxLength=64;name.setAttribute('aria-label',`Name for ${page.name}`);
+      const save=document.createElement('button');save.type='button';save.className='button';save.textContent='Save name';save.addEventListener('click',async()=>{save.disabled=true;try{await api({operation:'rename_page',page_id:page.id,name:name.value});$('pageStatus').textContent='Page name saved.';$('pageStatus').classList.remove('error');await refresh()}catch(error){$('pageStatus').textContent=error.message;$('pageStatus').classList.add('error')}finally{save.disabled=false}});
+      const remove=document.createElement('button');remove.type='button';remove.className='button danger';remove.textContent='Remove page';remove.disabled=snapshot.pages.length<=1;remove.setAttribute('aria-label',`Remove ${page.name}`);remove.addEventListener('click',async()=>{remove.disabled=true;try{await api({operation:'remove_page',page_id:page.id});$('pageStatus').textContent='Page removed. Any buttons on it were moved to the first remaining page.';$('pageStatus').classList.remove('error');await refresh()}catch(error){$('pageStatus').textContent=error.message;$('pageStatus').classList.add('error')}finally{remove.disabled=snapshot.pages.length<=1}});
+      heading.append(name,save,remove);card.append(heading);
+      const controls=document.createElement('div');controls.className='page-controls';
+      if(!actions.length){const empty=document.createElement('span');empty.className='guest-sub';empty.textContent='Add a control first, then choose this page in the button list.';controls.append(empty)}
+      for(const [actionId,action]of actions){
+        const label=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.checked=(snapshot.action_pages[actionId]||[snapshot.pages[0].id]).includes(page.id);input.setAttribute('aria-label',`${action.label} on ${page.name}`);
+        input.addEventListener('change',async()=>{
+          input.disabled=true;
+          const assigned=snapshot.action_pages[actionId]||[snapshot.pages[0].id];
+          const selected=input.checked?[...new Set([...assigned,page.id])]:assigned.filter(id=>id!==page.id);
+          try{await api({operation:'set_action_pages',action_id:actionId,page_ids:selected});$('pageStatus').textContent=`${action.label} page placement saved.`;$('pageStatus').classList.remove('error');await refresh()}
+          catch(error){input.checked=!input.checked;$('pageStatus').textContent=error.message;$('pageStatus').classList.add('error')}
+          finally{input.disabled=false}
+        });
+        label.append(input,document.createTextNode(action.label));controls.append(label);
+      }
+      card.append(controls);host.append(card);
+    }
+  }
+
   function makeButton(label,operation,guestId,deviceId){
     const button=document.createElement('button');button.type='button';button.className='button';button.textContent=label;
     button.addEventListener('click',async()=>{button.disabled=true;try{const result=await api({operation,guest_id:guestId,...(deviceId?{device_id:deviceId}:{})});if(operation==='rotate_link'){$('newLink').textContent=`Copy this link now; it will not be shown again:\n${result.url}`;$('newLink').classList.remove('error');$('newLink').scrollIntoView({behavior:'smooth',block:'center'})}await refresh()}catch(error){showError(error)}finally{button.disabled=false}});return button;
@@ -57,7 +95,8 @@
     for(const [id,action]of actions){
       const row=document.createElement('div');row.className='control-row';
       const title=document.createElement('span');title.className='guest-title';title.textContent=action.label;
-      const detail=document.createElement('span');detail.className='control-sub';detail.textContent=`${action.entity_id} · ${action.service}`;
+      const pageNames=(snapshot.action_pages[id]||[snapshot.pages[0]?.id]).map(pageId=>snapshot.pages.find(page=>page.id===pageId)?.name).filter(Boolean);
+      const detail=document.createElement('span');detail.className='control-sub';detail.textContent=`${action.entity_id} · ${action.service} · ${pageNames.join(', ')}`;
       const remove=document.createElement('button');remove.type='button';remove.className='button danger';remove.textContent='Remove';remove.addEventListener('click',async()=>{remove.disabled=true;try{await api({operation:'remove_action',action_id:id});await refresh()}catch(error){showError(error)}finally{remove.disabled=false}});
       row.append(title,detail,remove);
       host.append(row);
@@ -89,7 +128,7 @@
 
   function render(){
     $('entityCount').textContent=snapshot.entities.length.toLocaleString();$('controlCount').textContent=Object.keys(snapshot.actions).length.toLocaleString();$('guestCount').textContent=Object.keys(snapshot.guests).length.toLocaleString();
-    renderEntityList();renderControls();renderGuests();renderAudit();renderUpdate();
+    renderEntityList();renderActionPageOptions();renderControls();renderPages();renderGuests();renderAudit();renderUpdate();
   }
 
   async function refresh(){
@@ -131,6 +170,14 @@
   if(window.parent===window){$('guests').textContent='Open Guest Access from the Home Assistant sidebar to manage guests.'}
   else $('guests').textContent='Connecting to Home Assistant…';
   $('entitySearch').addEventListener('input',renderEntityList);$('refresh').addEventListener('click',refresh);
+  $('startAddPage').addEventListener('click',()=>{$('newPage').hidden=false;$('pageName').focus()});
+  $('cancelAddPage').addEventListener('click',()=>{$('newPage').reset();$('newPage').hidden=true;$('startAddPage').focus()});
+  $('newPage').addEventListener('submit',async event=>{
+    event.preventDefault();const button=event.currentTarget.querySelector('button[type="submit"]');button.disabled=true;
+    try{await api({operation:'add_page',name:$('pageName').value});event.currentTarget.reset();event.currentTarget.hidden=true;$('pageStatus').textContent='Page added. Choose which controls should appear on it.';$('pageStatus').classList.remove('error');await refresh()}
+    catch(error){$('pageStatus').textContent=error.message;$('pageStatus').classList.add('error')}
+    finally{button.disabled=false}
+  });
   $('checkUpdate').addEventListener('click',async()=>{
     const button=$('checkUpdate');button.disabled=true;button.textContent='Checking…';setUpdateMessage('Checking GitHub for the latest stable release…');
     try{const result=await api({operation:'check_update'});snapshot.update=result.update;renderUpdate()}
@@ -154,7 +201,7 @@
   $('newAction').addEventListener('submit',async event=>{
     event.preventDefault();if(!selected||!$('actionService').value)return;
     const button=event.currentTarget.querySelector('button[type="submit"]');button.disabled=true;
-    try{const service=$('actionService').value;const slug=selected.entity_id.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,22);const actionId=`entity_${slug}_${service.replace('.','_')}`.slice(0,48);await api({operation:'set_action',action:{id:actionId,label:$('actionLabel').value,service,entity_id:selected.entity_id}});$('actionStatus').textContent='Control saved. Choose which guests can use it below.';$('actionStatus').classList.remove('error');await refresh()}
+    try{const pageIds=[...$('actionPageOptions').querySelectorAll('input:checked')].map(input=>input.value);if(!pageIds.length)throw Error('Choose at least one guest page for this control.');const service=$('actionService').value;const slug=selected.entity_id.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,22);const actionId=`entity_${slug}_${service.replace('.','_')}`.slice(0,48);await api({operation:'set_action',page_ids:pageIds,action:{id:actionId,label:$('actionLabel').value,service,entity_id:selected.entity_id}});$('actionStatus').textContent='Control saved on the selected page. Choose which guests can use it below.';$('actionStatus').classList.remove('error');await refresh()}
     catch(error){showError(error)}finally{button.disabled=false}
   });
   $('newGuest').addEventListener('submit',async event=>{

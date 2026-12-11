@@ -3,7 +3,10 @@
 
   const status = document.querySelector('#status');
   const controls = document.querySelector('#controls');
+  const pageNav = document.querySelector('#pageNav');
   const api = '/api/guest_access';
+  let guestPages = [];
+  let activePageId = null;
 
   function say(text, error = false) {
     status.textContent = text;
@@ -45,10 +48,18 @@
     controls.append(button);
   }
 
-  function show(data) {
-    document.querySelector('#greeting').textContent = `Welcome, ${data.name || 'Guest'}`;
+  function renderPageControls() {
     controls.replaceChildren();
-    for (const action of data.actions || []) {
+    const page = guestPages.find((item) => item.id === activePageId) || guestPages[0];
+    controls.setAttribute('aria-label', `${page.name} controls`);
+    const actions = page.actions || [];
+    if (!actions.length) {
+      const empty = document.createElement('p');
+      empty.className = 'page-empty';
+      empty.textContent = 'No buttons are available on this page.';
+      controls.append(empty);
+    }
+    for (const action of actions) {
       if (action.service === 'light.control') {
         addActionButton(action, `Turn on · ${action.label}`, 'turn_on');
         addActionButton(action, `Turn off · ${action.label}`, 'turn_off');
@@ -56,8 +67,35 @@
         addActionButton(action, action.label, null);
       }
     }
+    for (const tab of pageNav.querySelectorAll('button')) {
+      if(tab.dataset.pageId===activePageId)tab.setAttribute('aria-current','page');
+      else tab.removeAttribute('aria-current');
+    }
     controls.hidden = false;
     status.hidden = true;
+  }
+
+  function show(data) {
+    document.querySelector('#greeting').textContent = `Welcome, ${data.name || 'Guest'}`;
+    guestPages = Array.isArray(data.pages) && data.pages.length
+      ? data.pages
+      : [{ id: 'page_1', name: 'Page 1', actions: data.actions || [] }];
+    activePageId = guestPages[0].id;
+    pageNav.replaceChildren();
+    for (const page of guestPages) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'page-tab';
+      tab.dataset.pageId = page.id;
+      tab.textContent = page.name;
+      tab.addEventListener('click', () => {
+        activePageId = page.id;
+        renderPageControls();
+      });
+      pageNav.append(tab);
+    }
+    pageNav.hidden = false;
+    renderPageControls();
   }
 
   async function main() {

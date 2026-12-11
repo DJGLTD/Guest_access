@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 from datetime import timedelta
 
 from aiohttp import web
@@ -66,6 +67,29 @@ def _session(request, state):
     if not device.get("approved"):
         return None
     return record
+
+
+def _guest_pages(data, action_ids):
+    """Return page controls intersected with the guest's server-side grants."""
+    pages = data.get("pages") or [{"id": "page_1", "name": "Page 1"}]
+    default_page_id = pages[0]["id"]
+    configured = data.get("actions", {})
+    assignments = data.get("action_pages", {})
+    permitted = {
+        action_id: validate_action(configured.get(action_id))
+        for action_id in action_ids
+        if action_id in configured
+    }
+    result = []
+    for page in pages:
+        page_id = page["id"]
+        page_actions = []
+        for action_id, action in permitted.items():
+            assigned = assignments.get(action_id) or [default_page_id]
+            if action and page_id in assigned:
+                page_actions.append(action)
+        result.append({"id": page_id, "name": page["name"], "actions": page_actions})
+    return result
 
 
 class GuestPageView(HomeAssistantView):
@@ -161,7 +185,7 @@ class GuestAdminView(HomeAssistantView):
             update.setdefault("installed_version", "unknown")
         update.setdefault("update_available", False)
         update.setdefault("restart_required", False)
-        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "entities": entities, "audit": state["data"]["audit"][-100:], "update": update})
+        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "action_pages": state["data"].get("action_pages", {}), "pages": state["data"].get("pages", [{"id": "page_1", "name": "Page 1"}]), "entities": entities, "audit": state["data"]["audit"][-100:], "update": update})
 
     async def post(self, request):
         if not _same_origin(request):
@@ -206,11 +230,68 @@ class GuestAdminView(HomeAssistantView):
                 await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
             hass.async_create_task(restart_after_response())
             return web.json_response({"ok": True, "restarting": True})
+        pages = data.setdefault("pages", [{"id": "page_1", "name": "Page 1"}])
+        action_pages = data.setdefault("action_pages", {})
+        if op == "add_page":
+            name = " ".join(str(payload.get("name") or "").split())
+            if not name or len(name) > 64:
+                raise web.HTTPBadRequest(text="Page names must be 1 to 64 characters")
+            if len(pages) >= 20:
+                raise web.HTTPBadRequest(text="A maximum of 20 pages is allowed")
+            if any(page["name"].casefold() == name.casefold() for page in pages):
+                raise web.HTTPBadRequest(text="Choose a page name that is not already in use")
+            page = {"id": f"page_{secrets.token_hex(8)}", "name": name}
+            pages.append(page)
+            await _save(state)
+            return web.json_response({"ok": True, "page": page})
+        if op in {"rename_page", "remove_page"}:
+            page_id = safe_id(payload.get("page_id"))
+            page = next((item for item in pages if item.get("id") == page_id), None) if page_id else None
+            if not page:
+                raise web.HTTPNotFound(text="Page not found")
+            if op == "rename_page":
+                name = " ".join(str(payload.get("name") or "").split())
+                if not name or len(name) > 64:
+                    raise web.HTTPBadRequest(text="Page names must be 1 to 64 characters")
+                if any(item["id"] != page_id and item["name"].casefold() == name.casefold() for item in pages):
+                    raise web.HTTPBadRequest(text="Choose a page name that is not already in use")
+                page["name"] = name
+            else:
+                if len(pages) <= 1:
+                    raise web.HTTPBadRequest(text="Guest Access must keep at least one page")
+                pages.remove(page)
+                fallback_page = pages[0]["id"]
+                for action_id, assigned in list(action_pages.items()):
+                    remaining = [item for item in assigned if item != page_id]
+                    action_pages[action_id] = remaining or [fallback_page]
+            await _save(state)
+            return web.json_response({"ok": True, "pages": pages})
+        if op == "set_action_pages":
+            action_id = safe_id(payload.get("action_id"))
+            selected = payload.get("page_ids")
+            known_page_ids = {page["id"] for page in pages}
+            if not action_id or action_id not in data["actions"]:
+                raise web.HTTPNotFound(text="Control not found")
+            if not isinstance(selected, list) or not selected or any(not isinstance(item, str) or item not in known_page_ids for item in selected):
+                raise web.HTTPBadRequest(text="Choose at least one valid guest page")
+            selected_set = set(selected)
+            action_pages[action_id] = [page["id"] for page in pages if page["id"] in selected_set]
+            await _save(state)
+            return web.json_response({"ok": True, "page_ids": action_pages[action_id]})
         if op == "set_action":
             action = validate_action(payload.get("action"))
             if not action:
                 raise web.HTTPBadRequest(text="Action is outside the supported service and entity allowlist")
+            page_ids = payload.get("page_ids")
+            known_page_ids = {page["id"] for page in pages}
+            if page_ids is not None and (not isinstance(page_ids, list) or not page_ids or any(not isinstance(item, str) or item not in known_page_ids for item in page_ids)):
+                raise web.HTTPBadRequest(text="Choose at least one valid guest page")
             data["actions"][action["id"]] = action
+            if page_ids is not None:
+                selected_pages = set(page_ids)
+                action_pages[action["id"]] = [page["id"] for page in pages if page["id"] in selected_pages]
+            else:
+                action_pages.setdefault(action["id"], [pages[0]["id"]])
             await _save(state)
             return web.json_response({"ok": True, "action": action})
         if op == "remove_action":
@@ -218,6 +299,7 @@ class GuestAdminView(HomeAssistantView):
             if not action_id:
                 raise web.HTTPBadRequest(text="Invalid action ID")
             data["actions"].pop(action_id, None)
+            action_pages.pop(action_id, None)
             for guest in data["guests"].values():
                 guest["actions"] = [a for a in guest.get("actions", []) if a != action_id]
             await _save(state)
@@ -311,7 +393,7 @@ class GuestSessionView(HomeAssistantView):
         state["data"]["sessions"][secret_hash(raw)] = {"guest_id": guest_id, "device_id": device_id, "actions": list(guest.get("actions", [])), "expires": (utc_now() + timedelta(seconds=SESSION_TTL_SECONDS)).timestamp()}
         await _save(state)
         actions = [validate_action(state["data"]["actions"].get(a)) for a in guest.get("actions", [])]
-        response = web.json_response({"ok": True, "name": guest["name"], "actions": [action for action in actions if action]})
+        response = web.json_response({"ok": True, "name": guest["name"], "actions": [action for action in actions if action], "pages": _guest_pages(state["data"], guest.get("actions", []))})
         response.set_cookie(SESSION_COOKIE, raw, max_age=SESSION_TTL_SECONDS, httponly=True, secure=True, samesite="Strict", path="/api/guest_access")
         return response
 
@@ -329,7 +411,7 @@ class GuestActionView(HomeAssistantView):
         data = state["data"]
         actions = [validate_action(data["actions"].get(a)) for a in session["actions"]]
         actions = [action for action in actions if action]
-        return web.json_response({"ok": True, "name": data["guests"][session["guest_id"]]["name"], "actions": actions})
+        return web.json_response({"ok": True, "name": data["guests"][session["guest_id"]]["name"], "actions": actions, "pages": _guest_pages(data, session["actions"])})
 
     async def post(self, request):
         if request.scheme != "https" or not _same_origin(request):
