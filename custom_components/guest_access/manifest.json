@@ -1,7 +1,7 @@
 {
   "domain": "guest_access",
   "name": "Guest Access",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "codeowners": ["@DJGLTD"],
   "config_flow": true,
   "documentation": "https://github.com/DJGLTD/Guest_access",

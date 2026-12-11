@@ -22,6 +22,10 @@ Copy `custom_components/guest_access` into `config/custom_components/guest_acces
 
 Set up HTTPS through Home Assistant Cloud or a trusted reverse proxy before creating links. The guest page is at `/guest-access`; the administrator page is at `/guest-access/admin` and requires an authenticated Home Assistant administrator.
 
+## Versions
+
+The integration starts at `0.0.1`. Releases are generated from merged pull request numbers using `major = floor(PR / 100)`, `minor = floor(PR / 10) % 10`, and `patch = PR % 10`: PR #1 becomes `0.0.1`, PR #10 becomes `0.1.0`, and PR #100 becomes `1.0.0`. Merging PRs to `main` updates the manifest and publishes a matching `vX.Y.Z` GitHub release. Direct pushes without an associated pull request do not publish releases.
+
 ## Configure
 
 1. Open `/guest-access/admin` as a Home Assistant administrator.
