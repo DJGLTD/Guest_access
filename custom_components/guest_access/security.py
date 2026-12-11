@@ -42,6 +42,9 @@ def validate_action(value: object) -> dict | None:
     # A light grant represents control of the selected light in both directions.
     if service in {"light.turn_on", "light.turn_off"}:
         service = "light.control"
+    # A switch grant allows guests to turn the selected switch on and off.
+    if service in {"switch.turn_on", "switch.turn_off"}:
+        service = "switch.control"
     label = " ".join(str(value.get("label") or name).split())[:64]
     if not label:
         return None
