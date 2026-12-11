@@ -13,9 +13,12 @@ An independent Home Assistant custom integration for issuing restricted guest li
 - Require administrator approval for each browser, cap each link at three registered browsers, and allow browser removal.
 - Rotate or revoke links and immediately invalidate their sessions.
 - Keep a bounded audit history of guest actions.
+- Check GitHub for stable releases from the administrator dashboard, install a validated Guest Access package, then restart Home Assistant in a separate final step.
 - Apply a narrow action/service/entity allowlist, same-origin checks, a restrictive Content Security Policy, and request-size limits.
 
 The integration automatically adds a **Guest Access** item to the Home Assistant sidebar after setup. The administrator dashboard is also available at `/guest-access/admin`. It lists supported Home Assistant entities, lets an administrator configure controls from those entities, and grants each control to selected guests. The initial release focuses on independent guest identity, scoped Home Assistant actions, and the core link/session security model. Schedules, geofencing, location reporting, gate-safety interlocks, and external hardware adapters are not included in this first version.
+
+The dashboard update flow is **Check for updates → Install update → Restart Home Assistant**. Installation is limited to stable releases from this repository, validates the downloaded archive and manifest, and keeps the previous integration folder under `custom_components/.guest_access_backups`. Installing and restarting require HTTPS.
 
 ## Install
 

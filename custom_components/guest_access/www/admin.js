@@ -2,7 +2,7 @@
   'use strict';
   const endpoint='/api/guest_access/admin';
   const $=id=>document.getElementById(id);
-  let snapshot={entities:[],actions:{},guests:{},audit:[]};
+  let snapshot={entities:[],actions:{},guests:{},audit:[],update:{}};
   let selected=null;
   let loading=false;
   let entityError='';
@@ -12,7 +12,8 @@
     if(window.parent===window)throw Error('Open Guest Access from the Home Assistant sidebar to manage guests.');
     const requestId=[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,'0')).join('');
     return new Promise((resolve,reject)=>{
-      const timeout=window.setTimeout(()=>{pendingRequests.delete(requestId);reject(Error('Home Assistant did not respond. Check the connection and try again.'))},20000);
+      const timeoutMs=body?.operation==='install_update'?180000:40000;
+      const timeout=window.setTimeout(()=>{pendingRequests.delete(requestId);reject(Error('Home Assistant did not respond. Check the connection and try again.'))},timeoutMs);
       pendingRequests.set(requestId,{resolve,reject,timeout});
       window.parent.postMessage({type:'guest_access_api_request',request_id:requestId,endpoint,method:body?'POST':'GET',...(body?{body}:{})},window.location.origin);
     });
@@ -87,7 +88,7 @@
 
   function render(){
     $('entityCount').textContent=snapshot.entities.length.toLocaleString();$('controlCount').textContent=Object.keys(snapshot.actions).length.toLocaleString();$('guestCount').textContent=Object.keys(snapshot.guests).length.toLocaleString();
-    renderEntityList();renderControls();renderGuests();renderAudit();
+    renderEntityList();renderControls();renderGuests();renderAudit();renderUpdate();
   }
 
   async function refresh(){
@@ -98,6 +99,21 @@
   }
 
   function showError(error){const status=$('actionStatus');status.textContent=error.message;status.classList.add('error');window.setTimeout(()=>{status.textContent='';status.classList.remove('error')},7000)}
+
+  function setUpdateMessage(message,error=false,releaseUrl=''){
+    const status=$('updateStatus');status.replaceChildren(document.createTextNode(message));status.classList.toggle('error',error);
+    if(releaseUrl){const link=document.createElement('a');link.href=releaseUrl;link.target='_blank';link.rel='noopener noreferrer';link.textContent=' View release notes';status.append(link)}
+  }
+
+  function renderUpdate(){
+    const update=snapshot.update||{};
+    $('installedVersion').textContent=`Installed version ${update.installed_version||'unknown'}`;
+    $('installUpdate').hidden=!update.update_available;
+    $('restartHomeAssistant').hidden=!update.restart_required;
+    if(update.update_available)setUpdateMessage(`Version ${update.latest_version} is available. Install it as step 2.`,false,update.release_url);
+    else if(update.restart_required)setUpdateMessage(`Version ${update.installed_version} is installed. Restart Home Assistant as step 3.`);
+    else if(update.latest_version)setUpdateMessage(`Guest Access is up to date (${update.installed_version}).`);
+  }
 
   window.addEventListener('message',event=>{
     if(event.origin!==window.location.origin||event.source!==window.parent)return;
@@ -112,6 +128,23 @@
   if(window.parent===window){$('guests').textContent='Open Guest Access from the Home Assistant sidebar to manage guests.'}
   else $('guests').textContent='Connecting to Home Assistant…';
   $('entitySearch').addEventListener('input',renderEntityList);$('refresh').addEventListener('click',refresh);
+  $('checkUpdate').addEventListener('click',async()=>{
+    const button=$('checkUpdate');button.disabled=true;button.textContent='Checking…';setUpdateMessage('Checking GitHub for the latest stable release…');
+    try{const result=await api({operation:'check_update'});snapshot.update=result.update;renderUpdate()}
+    catch(error){setUpdateMessage(error.message,true)}
+    finally{button.disabled=false;button.textContent='Check for updates'}
+  });
+  $('installUpdate').addEventListener('click',async()=>{
+    const button=$('installUpdate');button.disabled=true;setUpdateMessage('Downloading and validating the update. Keep this page open…');
+    try{const result=await api({operation:'install_update'});snapshot.update=result.update;renderUpdate()}
+    catch(error){setUpdateMessage(error.message,true)}
+    finally{button.disabled=false}
+  });
+  $('restartHomeAssistant').addEventListener('click',async()=>{
+    const button=$('restartHomeAssistant');button.disabled=true;setUpdateMessage('Sending the Home Assistant restart request…');
+    try{await api({operation:'restart_home_assistant'});setUpdateMessage('Restart requested. Home Assistant will be unavailable briefly while it restarts.')}
+    catch(error){button.disabled=false;setUpdateMessage(error.message,true)}
+  });
   $('actionService').addEventListener('change',()=>{selected=null;$('actionEntity').value='';$('actionLabel').value='';$('selectedEntity').hidden=true;renderEntityList()});
   $('startAddControl').addEventListener('click',()=>{$('controlWizard').hidden=false;$('startAddControl').setAttribute('aria-expanded','true');$('controlWizard').scrollIntoView({behavior:'smooth',block:'start'});$('actionService').focus()});
   $('cancelAddControl').addEventListener('click',()=>{$('controlWizard').hidden=true;$('startAddControl').setAttribute('aria-expanded','false');$('newAction').reset();$('actionService').value='';selected=null;$('actionEntity').value='';$('selectedEntity').hidden=true;renderEntityList();$('startAddControl').focus()});
