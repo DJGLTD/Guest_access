@@ -6,8 +6,7 @@ import re
 from datetime import timedelta
 
 from aiohttp import web
-from homeassistant.components.http import HomeAssistantView
-from homeassistant.auth.const import KEY_HASS_USER
+from homeassistant.components.http import HomeAssistantView, KEY_HASS_USER
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
 from .const import DOMAIN, MAX_BODY_BYTES, MAX_DEVICES, SESSION_COOKIE, SESSION_TTL_SECONDS
