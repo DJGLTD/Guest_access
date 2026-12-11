@@ -79,11 +79,11 @@ class GuestPageView(HomeAssistantView):
 class GuestAdminPageView(HomeAssistantView):
     url = "/guest-access/admin"
     name = "guest_access:admin_page"
-    requires_auth = True
+    # The Home Assistant custom panel authenticates its API requests with a
+    # bearer token. The HTML shell itself contains no private data.
+    requires_auth = False
 
     async def get(self, request):
-        if not _admin(request):
-            raise web.HTTPForbidden()
         response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.html")
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"})
         return response
@@ -92,12 +92,12 @@ class GuestAdminPageView(HomeAssistantView):
 class GuestAdminScriptView(HomeAssistantView):
     url = "/guest-access/admin.js"
     name = "guest_access:admin_script"
-    requires_auth = True
+    requires_auth = False
 
     async def get(self, request):
-        if not _admin(request):
-            raise web.HTTPForbidden()
-        return web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.js")
+        response = web.FileResponse(__import__("pathlib").Path(__file__).parent / "www" / "admin.js")
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        return response
 
 
 class GuestAssetView(HomeAssistantView):
