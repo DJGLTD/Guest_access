@@ -6,6 +6,7 @@
   let selected=null;
   let loading=false;
   let entityError='';
+  let refreshSequence=0;
   const pendingRequests=new Map();
 
   async function api(body){
@@ -92,10 +93,11 @@
   }
 
   async function refresh(){
+    const sequence=++refreshSequence;
     $('refresh').disabled=true;
     loading=true;entityError='';renderEntityList();
-    try{snapshot=await api();loading=false;render();$('refresh').setAttribute('aria-label','Dashboard refreshed')}
-    catch(error){loading=false;entityError=error.message;renderEntityList();showError(error)}finally{$('refresh').disabled=false}
+    try{const nextSnapshot=await api();if(sequence!==refreshSequence)return;snapshot=nextSnapshot;loading=false;render();$('refresh').setAttribute('aria-label','Dashboard refreshed')}
+    catch(error){if(sequence!==refreshSequence)return;loading=false;entityError=error.message;renderEntityList();showError(error)}finally{if(sequence===refreshSequence)$('refresh').disabled=false}
   }
 
   function showError(error){const status=$('actionStatus');status.textContent=error.message;status.classList.add('error');window.setTimeout(()=>{status.textContent='';status.classList.remove('error')},7000)}
@@ -118,6 +120,7 @@
   window.addEventListener('message',event=>{
     if(event.origin!==window.location.origin||event.source!==window.parent)return;
     const message=event.data;
+    if(message?.type==='guest_access_panel_connected'){void refresh();return}
     if(message?.type!=='guest_access_api_response'||typeof message.request_id!=='string')return;
     const pending=pendingRequests.get(message.request_id);
     if(!pending)return;
@@ -160,5 +163,4 @@
     catch(error){$('newLink').textContent=error.message;$('newLink').classList.add('error')}
     finally{button.disabled=false}
   });
-  if(window.parent!==window)void refresh();
 })();

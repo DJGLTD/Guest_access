@@ -4,7 +4,20 @@ class GuestAccessPanel extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._frame) return;
+    if (!this._handleMessage) {
+      this._handleMessage = (event) => {
+        if (event.origin !== window.location.origin || event.source !== this._frame?.contentWindow) return;
+        const message = event.data;
+        if (message?.type !== 'guest_access_api_request' || typeof message.request_id !== 'string') return;
+        if (message.endpoint !== '/api/guest_access/admin' || !['GET', 'POST'].includes(message.method)) return;
+        void this._proxyApiRequest(message);
+      };
+      window.addEventListener('message', this._handleMessage);
+    }
+    if (this._frame) {
+      this._sendPanelConnected();
+      return;
+    }
     this.style.display = 'block';
     this.style.width = '100%';
     this.style.height = '100%';
@@ -12,19 +25,20 @@ class GuestAccessPanel extends HTMLElement {
     this._frame.src = '/guest-access/admin';
     this._frame.title = 'Guest Access dashboard';
     this._frame.style.cssText = 'display:block;width:100%;height:100%;min-height:100vh;border:0';
-    this._handleMessage = (event) => {
-      if (event.origin !== window.location.origin || event.source !== this._frame?.contentWindow) return;
-      const message = event.data;
-      if (message?.type !== 'guest_access_api_request' || typeof message.request_id !== 'string') return;
-      if (message.endpoint !== '/api/guest_access/admin' || !['GET', 'POST'].includes(message.method)) return;
-      void this._proxyApiRequest(message);
-    };
-    window.addEventListener('message', this._handleMessage);
+    this._frame.addEventListener('load', () => this._sendPanelConnected());
     this.append(this._frame);
   }
 
   disconnectedCallback() {
     if (this._handleMessage) window.removeEventListener('message', this._handleMessage);
+    this._handleMessage = null;
+  }
+
+  _sendPanelConnected() {
+    this._frame?.contentWindow?.postMessage(
+      { type: 'guest_access_panel_connected' },
+      window.location.origin,
+    );
   }
 
   async _proxyApiRequest(message) {
