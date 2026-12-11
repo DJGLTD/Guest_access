@@ -4,9 +4,12 @@
   const $=id=>document.getElementById(id);
   let snapshot={entities:[],actions:{},guests:{},audit:[]};
   let selected=null;
+  let accessToken='';
 
   async function api(body){
-    const response=await fetch(endpoint,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+    const headers={Authorization:`Bearer ${accessToken}`};
+    if(body)headers['Content-Type']='application/json';
+    const response=await fetch(endpoint,{method:body?'POST':'GET',credentials:'same-origin',headers,body:body?JSON.stringify(body):undefined});
     if(!response.ok){const message=await response.text();throw Error(message||`Request failed (${response.status})`)}
     return response.json();
   }
@@ -91,6 +94,15 @@
 
   function showError(error){const status=$('actionStatus');status.textContent=error.message;status.classList.add('error');window.setTimeout(()=>{status.textContent='';status.classList.remove('error')},7000)}
 
+  window.addEventListener('message',event=>{
+    if(event.origin!==window.location.origin||event.source!==window.parent)return;
+    if(event.data?.type!=='guest_access_authorization'||typeof event.data.access_token!=='string')return;
+    if(event.data.access_token===accessToken)return;
+    accessToken=event.data.access_token;
+    void refresh();
+  });
+  if(window.parent===window){$('guests').textContent='Open Guest Access from the Home Assistant sidebar to manage guests.'}
+  else $('guests').textContent='Connecting to Home Assistant…';
   $('entitySearch').addEventListener('input',renderEntityList);$('refresh').addEventListener('click',refresh);
   $('actionService').addEventListener('change',()=>{selected=null;$('actionEntity').value='';$('actionLabel').value='';$('selectedEntity').hidden=true;renderEntityList()});
   $('startAddControl').addEventListener('click',()=>{$('controlWizard').hidden=false;$('startAddControl').setAttribute('aria-expanded','true');$('controlWizard').scrollIntoView({behavior:'smooth',block:'start'});$('actionService').focus()});
@@ -107,5 +119,4 @@
     catch(error){$('newLink').textContent=error.message;$('newLink').classList.add('error')}
     finally{button.disabled=false}
   });
-  refresh();
 })();
