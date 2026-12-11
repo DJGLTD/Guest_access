@@ -1,16 +1,19 @@
 """Authenticated administration and narrowly scoped public guest endpoints."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import timedelta
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView, KEY_HASS_USER
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
 from .const import DOMAIN, MAX_BODY_BYTES, MAX_DEVICES, SESSION_COOKIE, SESSION_TTL_SECONDS
 from .security import new_secret, safe_entity, safe_id, secret_hash, utc_now, validate_action, verify_secret
+from .updater import check_latest, install_latest, installed_version
 
 
 def _state(request):
@@ -148,7 +151,17 @@ class GuestAdminView(HomeAssistantView):
             })
         entities.sort(key=lambda item: (item["area"].casefold(), item["name"].casefold(), item["entity_id"]))
         guests = {key: {"name": g.get("name"), "enabled": g.get("enabled"), "actions": g.get("actions", []), "devices": list(g.get("devices", {}).values())} for key, g in state["data"]["guests"].items()}
-        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "entities": entities, "audit": state["data"]["audit"][-100:]})
+        update = {
+            key: value for key, value in (state.get("update_status") or {}).items()
+            if key in {"installed_version", "latest_version", "update_available", "release_url", "release_notes", "checked_at", "restart_required", "restart_requested"}
+        }
+        try:
+            update["installed_version"] = installed_version()
+        except HomeAssistantError:
+            update.setdefault("installed_version", "unknown")
+        update.setdefault("update_available", False)
+        update.setdefault("restart_required", False)
+        return web.json_response({"guests": guests, "actions": state["data"]["actions"], "entities": entities, "audit": state["data"]["audit"][-100:], "update": update})
 
     async def post(self, request):
         if not _same_origin(request):
@@ -161,6 +174,38 @@ class GuestAdminView(HomeAssistantView):
         payload = await _payload(request)
         data = state["data"]
         op = str(payload.get("operation", ""))
+        hass = request.app["hass"]
+        if op in {"check_update", "install_update"}:
+            lock = state.setdefault("update_lock", asyncio.Lock())
+            async with lock:
+                if op == "check_update":
+                    try:
+                        state["update_status"] = await check_latest(hass)
+                    except HomeAssistantError as err:
+                        raise web.HTTPBadGateway(text=str(err)) from err
+                    state["update_status"].update(restart_required=False, restart_requested=False)
+                    return web.json_response({"ok": True, "update": state["update_status"]})
+                if request.scheme != "https":
+                    raise web.HTTPBadRequest(text="Install updates over HTTPS to protect Home Assistant administrator credentials")
+                try:
+                    result = await install_latest(hass, state.get("update_status") or {})
+                except (HomeAssistantError, OSError) as err:
+                    raise web.HTTPBadGateway(text=str(err)) from err
+                state["update_status"].update(result, update_available=False, restart_required=True, restart_requested=False)
+                return web.json_response({"ok": True, "update": state["update_status"]})
+        if op == "restart_home_assistant":
+            if request.scheme != "https":
+                raise web.HTTPBadRequest(text="Restart Home Assistant over HTTPS to protect administrator credentials")
+            if not state.get("update_status", {}).get("restart_required"):
+                raise web.HTTPBadRequest(text="Install a Guest Access update before restarting Home Assistant")
+            if state["update_status"].get("restart_requested"):
+                raise web.HTTPConflict(text="A Home Assistant restart has already been requested")
+            state["update_status"]["restart_requested"] = True
+            async def restart_after_response():
+                await asyncio.sleep(2)
+                await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
+            hass.async_create_task(restart_after_response())
+            return web.json_response({"ok": True, "restarting": True})
         if op == "set_action":
             action = validate_action(payload.get("action"))
             if not action:
